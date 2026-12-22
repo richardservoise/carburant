@@ -6,44 +6,45 @@
 <title>Carburant</title>
 <meta name="description" content="Les carburants les moins chers autour de moi, sans pub ni compte.">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#f3f5f4" media="(prefers-color-scheme:light)">
-<meta name="theme-color" content="#101715" media="(prefers-color-scheme:dark)">
+<meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#14171d" media="(prefers-color-scheme:dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Carburant">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://data.economie.gouv.fr" crossorigin>
-<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+<script src="vendor/maplibre-gl.js" async id="maplib"></script>
 </head>
 <body>
 <div id="map" aria-label="Carte des stations"></div>
-<button id="here" class="float" hidden>Chercher ici</button>
+<div id="top">
+  <form id="search" role="search">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <input id="q" type="search" placeholder="Ville ou adresse" aria-label="Ville ou adresse" autocomplete="off" enterkeyhint="search">
+    <button type="button" id="locate" aria-label="Me localiser">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20.5 3.5 3.5 10.8l7 2.7 2.7 7z"/></svg>
+    </button>
+  </form>
+  <button id="here" hidden>Chercher dans cette zone</button>
+</div>
 <main>
   <header>
-    <form id="search" role="search">
-      <input id="q" type="search" placeholder="Ville ou adresse" aria-label="Ville ou adresse" autocomplete="off" enterkeyhint="search">
-      <button type="button" id="locate" aria-label="Me localiser">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-      </button>
-    </form>
-    <div id="fuels" class="chips" role="group" aria-label="Carburant"></div>
+    <div id="fuels" role="group" aria-label="Carburant"></div>
     <div class="row">
-      <div id="sort" class="seg" role="group" aria-label="Trier par">
-        <button data-v="price">Prix</button><button data-v="dist">Distance</button>
+      <div id="sort" role="group" aria-label="Trier par">
+        <button data-v="price">Moins cher</button><button data-v="dist">Plus proche</button>
       </div>
-      <label class="radius">Rayon
-        <select id="radius"><option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option><option value="50">50 km</option></select>
-      </label>
+      <select id="radius" aria-label="Rayon de recherche"><option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option><option value="50">50 km</option></select>
     </div>
   </header>
   <p id="status" role="status"></p>
   <ol id="list"></ol>
   <button id="more" hidden>Afficher plus de stations</button>
-  <footer>Distances à vol d’oiseau. Prix de plus de 30 jours masqués. Sources : prix-carburants.gouv.fr, enseignes © contributeurs OpenStreetMap, carte IGN.</footer>
+  <footer>Distances à vol d’oiseau. Prix de plus de 30 jours masqués. Sources : prix-carburants.gouv.fr, enseignes et carte © OpenStreetMap.</footer>
 </main>
-<script src="vendor/leaflet.js" defer></script>
-<script src="app.js" defer></script>
 </body>
 </html>
