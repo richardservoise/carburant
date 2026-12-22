@@ -2,6 +2,7 @@
 const API = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/json';
 const GEO = 'https://data.geopf.fr/geocodage/search';
 const FUELS = { gazole: 'Gazole', e10: 'SP95-E10', sp98: 'SP98', sp95: 'SP95', e85: 'E85', gplc: 'GPL' };
+const ROUTE = 'https://data.geopf.fr/navigation/itineraire';
 const DAY = 864e5, MAX_AGE = 30, PAGE = 40;
 
 const $ = id => document.getElementById(id);
@@ -21,14 +22,16 @@ function logo(name) {
 const tidy = t => { t = String(t ?? ''); return t === t.toUpperCase()
   ? t.toLowerCase().replace(/(^|[\s\-'’/])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/ (De|Du|Des|La|Le|Les|Et|Sur|En|Aux?) /g, m => m.toLowerCase()).replace(/^(\S+ )?(Blvd|Bld|Bvd)\b/, '$1Bd') : t; };
 // Litres obtenus pour le budget choisi, au prix donné.
-const litres = price => (prefs.budget / price).toFixed(1).replace('.', ',') + ' L';
+const num = n => n.toFixed(1).replace('.', ',');
+const litres = price => num(prefs.budget / price) + ' L';
 const nameOf = s => brands.get(s.id) || 'Station';
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage plein ou bloqué */ } },
 };
 
-const prefs = { fuel: 'gazole', sort: 'price', radius: 10, budget: 50, ...store.get('prefs') };
+const prefs = { fuel: 'gazole', sort: 'best', radius: 10, budget: 50, conso: 6.5, trip: 2, ...store.get('prefs') };
+if (!prefs.v) { prefs.v = 2; prefs.sort = 'best'; }   // le tri « Rentable » devient le choix par défaut
 if (!FUELS[prefs.fuel]) prefs.fuel = 'gazole';
 let center = null;      // { lat, lon, label, me }
 let stations = [];
@@ -132,13 +135,69 @@ async function load() {
   }
 }
 
+/* ---------- Rentabilité : litres achetés moins litres brûlés pour le trajet ---------- */
+const DETOUR = 1.4;            // route / vol d'oiseau, tant que la vraie distance n'est pas connue
+const routes = new Map();      // 'lon,lat|id' -> km par la route
+const TIE = .2;                // litres
+let best = null;
+const from = () => `${center.lon.toFixed(3)},${center.lat.toFixed(3)}`;   // ~100 m, comme pour les prix
+
+function rank() {
+  const money = prefs.budget || 50;
+  for (const s of shown) {
+    const real = routes.get(`${from()}|${s.id}`);
+    s.exact = real !== undefined;
+    s.road = real ?? s.km * DETOUR;
+    s.burn = s.road * prefs.trip * prefs.conso / 100;
+    s.net = money / s.price - s.burn;
+  }
+  // À gain presque égal, inutile de rouler plus : la plus proche l'emporte.
+  const top = Math.max(...shown.map(s => s.net));
+  best = shown.filter(s => s.net >= top - TIE).reduce((a, s) => !a || s.road < a.road ? s : a, null);
+  shown.sort({
+    best: (a, b) => (b === best) - (a === best) || b.net - a.net,
+    price: (a, b) => a.price - b.price || a.road - b.road,
+    dist: (a, b) => a.road - b.road,
+  }[prefs.sort]);
+}
+
+async function route(s) {
+  const key = `${from()}|${s.id}`;
+  if (routes.has(key)) return;
+  const params = new URLSearchParams({ resource: 'bdtopo-osrm', profile: 'car', optimization: 'fastest', start: from(),
+    end: `${s.geom.lon},${s.geom.lat}`, getSteps: 'false', getBbox: 'false', distanceUnit: 'kilometer' });
+  const res = await fetch(`${ROUTE}?${params}`, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error(res.status);
+  const km = (await res.json()).distance;
+  if (!(km >= 0)) throw new Error('distance absente');
+  routes.set(key, km);
+}
+
+// Mesure par la route les meilleures candidates, jusqu'à ce que les premières soient toutes vérifiées.
+let refining = 0;
+async function refine() {
+  const run = ++refining;
+  for (let turn = 0; turn < 4; turn++) {
+    const todo = [...shown].sort((a, b) => b.net - a.net).slice(0, 6).filter(s => !s.exact).slice(0, 5);
+    const near = shown.reduce((a, s) => !a || s.road < a.road ? s : a, null);
+    if (near && !near.exact && !todo.includes(near)) todo.push(near);
+    if (!todo.length) return;
+    const done = await Promise.allSettled(todo.map(route));
+    if (run !== refining) return;
+    rank();
+    drawList();
+    drawPins();
+    if (done.some(d => d.status === 'rejected')) return;   // service indisponible : on garde l'estimation
+  }
+}
+
 /* ---------- Affichage ---------- */
 function render(fit) {
   const f = prefs.fuel;
   shown = stations
     .filter(s => s[f + '_prix'] && age(s[f + '_maj']) <= MAX_AGE)
     .map(s => ({ ...s, price: s[f + '_prix'], days: age(s[f + '_maj']), km: distance(center, s.geom) }));
-  shown.sort((a, b) => prefs.sort === 'price' ? a.price - b.price || a.km - b.km : a.km - b.km);
+  rank();
   avg = shown.reduce((t, s) => t + s.price, 0) / shown.length;
   if (!shown.some(s => s.id === selected)) selected = null;
 
@@ -148,20 +207,30 @@ function render(fit) {
   drawList();
   if (fit) frame(600);
   else drawPins();
+  clearTimeout(render.timer);
+  render.timer = setTimeout(refine, 50);
+}
+
+function advice() {
+  const near = shown.reduce((a, s) => s.road < a.road ? s : a);
+  const cheap = shown.reduce((a, s) => s.price < a.price || (s.price === a.price && s.net > a.net) ? s : a);
+  const lines = [], plus = best.net - near.net, loss = best.net - cheap.net;
+  if (best === near) lines.push('C’est aussi la plus proche.');
+  else if (plus >= .05) lines.push(`${num(plus)} L de mieux que la plus proche, pour ${num((best.road - near.road) * prefs.trip)} km de plus.`);
+  if (cheap.price < best.price && loss >= .05) lines.push(`Aller à la moins chère (${eur(cheap.price)} €, ${num(cheap.road)} km) te ferait perdre ${num(loss)} L.`);
+  return lines.join(' ');
 }
 
 function drawList() {
-  const min = Math.min(...shown.map(s => s.price));
-  const best = shown.find(s => s.price === min);
-  const more = prefs.budget / min - prefs.budget / avg;
+  const tip = shown.length > 1 ? advice() : '';
   $('list').innerHTML = shown.slice(0, limit).map(s => {
     const open = s.id === selected, top = s === best && shown.length > 1;
     return `<li data-id="${s.id}" class="${top ? 'best' : ''}">
-<button class="st" aria-expanded="${open}">${logo(nameOf(s))}<div class="inf">${top ? '<em>Le moins cher</em>' : ''}<strong>${esc(nameOf(s))}</strong>
+<button class="st" aria-expanded="${open}">${logo(nameOf(s))}<div class="inf">${top ? '<em>Meilleur choix</em>' : ''}<strong>${esc(nameOf(s))}</strong>
 <span>${esc(tidy(s.adresse))}, ${esc(tidy(s.ville))}</span>
-<span class="${s.days > 7 ? 'old' : ''}">${s.km.toFixed(1).replace('.', ',')} km · ${s.days === 0 ? 'prix du jour' : s.days === 1 ? 'prix d’hier' : `prix d’il y a ${s.days} j`}</span></div>
-<div class="val"><div class="pr" aria-label="${eur(s.price)} euros">${totem(s.price)}</div>${prefs.budget ? `<span class="lit">${litres(s.price)}</span>` : ''}</div></button>
-${top && more >= .1 ? `<p class="gain">${more.toFixed(1).replace('.', ',')} L de plus qu’au prix moyen</p>` : ''}${open ? detail(s) : ''}</li>`;
+<span class="${s.days > 7 ? 'old' : ''}">${s.exact ? '' : '≈ '}${num(s.road)} km · ${s.days === 0 ? 'prix du jour' : s.days === 1 ? 'prix d’hier' : `prix d’il y a ${s.days} j`}</span></div>
+<div class="val"><div class="pr" aria-label="${eur(s.price)} euros">${totem(s.price)}</div>${prefs.budget ? `<span class="lit">${num(Math.max(0, s.net))} L nets</span>` : ''}</div></button>
+${top && tip ? `<p class="gain">${tip}</p>` : ''}${open ? detail(s) : ''}</li>`;
   }).join('');
   $('more').hidden = shown.length <= limit;
 }
@@ -172,7 +241,8 @@ function detail(s) {
     .map(([k, n]) => `<div><dt>${n}</dt><dd>${eur(s[k + '_prix'])} €</dd>${prefs.budget ? `<dd class="l">${litres(s[k + '_prix'])}</dd>` : ''}<dd>${ageText(age(s[k + '_maj']))}</dd></div>`).join('');
   const extra = [s.horaires_automate_24_24 === 'Oui' ? 'Automate 24h/24' : '', ...[].concat(s.services_service || [])]
     .filter((x, i) => x && !(i && /^Automate CB/.test(x)));
-  return `<div class="det"><dl>${rows}</dl>${extra.length ? `<p>${extra.map(esc).join(', ')}</p>` : ''}
+  const sum = prefs.budget ? `<p class="sum">${num(prefs.budget / s.price)} L à la pompe − ${num(s.burn)} L de trajet (${num(s.road * prefs.trip)} km${prefs.trip === 2 ? ' aller-retour' : ''}) = <b>${num(Math.max(0, s.net))} L nets</b>${s.net > 0 ? `, soit ${eur(prefs.budget / s.net)} €/L trajet compris` : ''}</p>` : '';
+  return `<div class="det">${sum}<dl>${rows}</dl>${extra.length ? `<p>${extra.map(esc).join(', ')}</p>` : ''}
 <div class="go"><a href="https://maps.apple.com/?daddr=${to}" target="_blank" rel="noopener">Plans</a>
 <a href="https://waze.com/ul?ll=${to}&navigate=yes" target="_blank" rel="noopener">Waze</a>
 <a href="https://www.google.com/maps/dir/?api=1&destination=${to}" target="_blank" rel="noopener">Google Maps</a></div></div>`;
@@ -183,9 +253,9 @@ function drawPins() {
   for (const p of pins) p.remove();
   pins = [];
   // Étiquette de prix si elle n'en chevauche pas une mieux classée, simple point sinon.
-  const placed = [], dots = [], min = Math.min(...shown.map(s => s.price));
+  const placed = [], dots = [];
   const chosen = shown.find(s => s.id === selected);
-  for (const s of chosen ? [chosen, ...shown.filter(s => s !== chosen)] : shown) {
+  for (const s of new Set([chosen, best, ...shown].filter(Boolean))) {
     const at = [s.geom.lon, s.geom.lat], p = map.project(at);
     if (placed.length >= 30 || placed.some(o => Math.abs(o.x - p.x) < 62 && Math.abs(o.y - p.y) < 34)) {
       dots.push({ type: 'Feature', properties: { id: s.id }, geometry: { type: 'Point', coordinates: at } });
@@ -193,7 +263,7 @@ function drawPins() {
     }
     placed.push(p);
     const el = document.createElement('div');
-    el.className = `pin ${s === chosen ? 'sel' : s.price === min ? 'top' : ''}`;
+    el.className = `pin ${s === chosen ? 'sel' : s === best ? 'top' : ''}`;
     el.textContent = eur(s.price);
     el.title = nameOf(s);
     el.style.zIndex = s === chosen ? 99 : 50 - placed.length;
@@ -210,6 +280,7 @@ function select(id, fromMap) {
   drawList();
   drawPins();
   if (!selected) return;
+  if (!shown[i].exact) route(shown[i]).then(() => { rank(); drawList(); drawPins(); }).catch(() => { /* estimation conservée */ });
   if (fromMap) document.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   else map?.easeTo({ center: [shown[i].geom.lon, shown[i].geom.lat], duration: 400 });
 }
@@ -276,8 +347,19 @@ function setBudget(v, typing) {
   if (!typing) $('amount').value = prefs.budget ? String(prefs.budget).replace('.', ',') : '';
   for (const b of $('budget').querySelectorAll('button')) b.setAttribute('aria-pressed', +b.dataset.v === prefs.budget);
   store.set('prefs', prefs);
-  if (shown.length) drawList();
+  if (shown.length) render();
 }
+function setConso(v) {
+  const n = parseFloat(String(v).replace(',', '.'));
+  if (n > 0) prefs.conso = Math.min(40, Math.max(1, n));
+  $('conso').value = String(prefs.conso).replace('.', ',');
+  store.set('prefs', prefs);
+  if (shown.length) render();
+}
+$('conso').addEventListener('focus', e => e.target.select());
+$('conso').addEventListener('change', e => setConso(e.target.value));
+$('conso').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+$('trip').addEventListener('change', e => { prefs.trip = +e.target.value; store.set('prefs', prefs); if (shown.length) render(); });
 $('amount').addEventListener('input', e => setBudget(e.target.value, true));
 $('amount').addEventListener('focus', e => e.target.select());
 $('amount').addEventListener('change', e => setBudget(e.target.value));
@@ -292,6 +374,8 @@ $('list').addEventListener('click', e => { const b = e.target.closest('.st'); if
 /* ---------- Démarrage : derniers résultats tout de suite, puis position fraîche ---------- */
 syncControls();
 setBudget(prefs.budget);
+setConso(prefs.conso);
+$('trip').value = prefs.trip;
 if (window.maplibregl) startMap(); else $('maplib').addEventListener('load', startMap);
 const last = store.get('last');
 if (last?.stations?.length && last.radius === prefs.radius && Date.now() - last.at < DAY) {

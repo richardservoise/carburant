@@ -36,7 +36,7 @@
     <div id="fuels" role="group" aria-label="Carburant"></div>
     <div class="row">
       <div id="sort" role="group" aria-label="Trier par">
-        <button data-v="price">Moins cher</button><button data-v="dist">Plus proche</button>
+        <button data-v="best">Rentable</button><button data-v="price">Prix</button><button data-v="dist">Distance</button>
       </div>
       <select id="radius" aria-label="Rayon de recherche"><option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option><option value="50">50 km</option></select>
     </div>
@@ -46,10 +46,14 @@
     <span class="amount"><input id="amount" type="text" inputmode="decimal" maxlength="6" autocomplete="off" enterkeyhint="done" placeholder="0">€</span>
     <button data-v="20">20</button><button data-v="30">30</button><button data-v="50">50</button><button data-v="80">80</button>
   </div>
+  <div id="car">
+    <label>Conso <span class="amount"><input id="conso" type="text" inputmode="decimal" maxlength="4" autocomplete="off" enterkeyhint="done">L/100</span></label>
+    <select id="trip" aria-label="Trajet compté"><option value="2">Aller-retour</option><option value="1">Aller simple</option></select>
+  </div>
   <p id="status" role="status"></p>
   <ol id="list"></ol>
   <button id="more" hidden>Afficher plus de stations</button>
-  <footer>Distances à vol d’oiseau. Prix de plus de 30 jours masqués. Sources : prix-carburants.gouv.fr, enseignes et carte © OpenStreetMap.</footer>
+  <footer>Distances par la route, estimées quand elles sont précédées de ≈. Prix de plus de 30 jours masqués. Sources : prix-carburants.gouv.fr, enseignes et carte © OpenStreetMap, itinéraires IGN.</footer>
 </main>
 </body>
 </html>
