@@ -20,18 +20,20 @@ function logo(name) {
 // Le fichier officiel mélange MAJUSCULES et casse normale.
 const tidy = t => { t = String(t ?? ''); return t === t.toUpperCase()
   ? t.toLowerCase().replace(/(^|[\s\-'’/])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/ (De|Du|Des|La|Le|Les|Et|Sur|En|Aux?) /g, m => m.toLowerCase()).replace(/^(\S+ )?(Blvd|Bld|Bvd)\b/, '$1Bd') : t; };
+// Litres obtenus pour le budget choisi, au prix donné.
+const litres = price => (prefs.budget / price).toFixed(1).replace('.', ',') + ' L';
 const nameOf = s => brands.get(s.id) || 'Station';
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage plein ou bloqué */ } },
 };
 
-const prefs = { fuel: 'gazole', sort: 'price', radius: 10, ...store.get('prefs') };
+const prefs = { fuel: 'gazole', sort: 'price', radius: 10, budget: 50, ...store.get('prefs') };
 if (!FUELS[prefs.fuel]) prefs.fuel = 'gazole';
 let center = null;      // { lat, lon, label, me }
 let stations = [];
 let brands = new Map();
-let shown = [], selected = null, limit = PAGE, request = null, moves = 0, gain = 0;
+let shown = [], selected = null, limit = PAGE, request = null, moves = 0, avg = 0;
 
 /* ---------- Carte : créée une fois la position connue, pour ne télécharger que la bonne zone ---------- */
 const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -137,9 +139,7 @@ function render(fit) {
     .filter(s => s[f + '_prix'] && age(s[f + '_maj']) <= MAX_AGE)
     .map(s => ({ ...s, price: s[f + '_prix'], days: age(s[f + '_maj']), km: distance(center, s.geom) }));
   shown.sort((a, b) => prefs.sort === 'price' ? a.price - b.price || a.km - b.km : a.km - b.km);
-  const avg = shown.reduce((t, s) => t + s.price, 0) / shown.length;
-  const min = Math.min(...shown.map(s => s.price));
-  gain = (avg - min) * 50;
+  avg = shown.reduce((t, s) => t + s.price, 0) / shown.length;
   if (!shown.some(s => s.id === selected)) selected = null;
 
   $('status').innerHTML = shown.length
@@ -153,14 +153,15 @@ function render(fit) {
 function drawList() {
   const min = Math.min(...shown.map(s => s.price));
   const best = shown.find(s => s.price === min);
+  const more = prefs.budget / min - prefs.budget / avg;
   $('list').innerHTML = shown.slice(0, limit).map(s => {
     const open = s.id === selected, top = s === best && shown.length > 1;
     return `<li data-id="${s.id}" class="${top ? 'best' : ''}">
 <button class="st" aria-expanded="${open}">${logo(nameOf(s))}<div class="inf">${top ? '<em>Le moins cher</em>' : ''}<strong>${esc(nameOf(s))}</strong>
 <span>${esc(tidy(s.adresse))}, ${esc(tidy(s.ville))}</span>
 <span class="${s.days > 7 ? 'old' : ''}">${s.km.toFixed(1).replace('.', ',')} km · ${s.days === 0 ? 'prix du jour' : s.days === 1 ? 'prix d’hier' : `prix d’il y a ${s.days} j`}</span></div>
-<div class="pr" aria-label="${eur(s.price)} euros">${totem(s.price)}</div></button>
-${top && gain >= .5 ? `<p class="gain">${gain.toFixed(2).replace('.', ',')} € sous la moyenne pour 50 L</p>` : ''}${open ? detail(s) : ''}</li>`;
+<div class="val"><div class="pr" aria-label="${eur(s.price)} euros">${totem(s.price)}</div>${prefs.budget ? `<span class="lit">${litres(s.price)}</span>` : ''}</div></button>
+${top && more >= .1 ? `<p class="gain">${more.toFixed(1).replace('.', ',')} L de plus qu’au prix moyen</p>` : ''}${open ? detail(s) : ''}</li>`;
   }).join('');
   $('more').hidden = shown.length <= limit;
 }
@@ -168,7 +169,7 @@ ${top && gain >= .5 ? `<p class="gain">${gain.toFixed(2).replace('.', ',')} € 
 function detail(s) {
   const to = `${s.geom.lat},${s.geom.lon}`;
   const rows = Object.entries(FUELS).filter(([k]) => s[k + '_prix'])
-    .map(([k, n]) => `<div><dt>${n}</dt><dd>${eur(s[k + '_prix'])} €</dd><dd>${ageText(age(s[k + '_maj']))}</dd></div>`).join('');
+    .map(([k, n]) => `<div><dt>${n}</dt><dd>${eur(s[k + '_prix'])} €</dd>${prefs.budget ? `<dd class="l">${litres(s[k + '_prix'])}</dd>` : ''}<dd>${ageText(age(s[k + '_maj']))}</dd></div>`).join('');
   const extra = [s.horaires_automate_24_24 === 'Oui' ? 'Automate 24h/24' : '', ...[].concat(s.services_service || [])]
     .filter((x, i) => x && !(i && /^Automate CB/.test(x)));
   return `<div class="det"><dl>${rows}</dl>${extra.length ? `<p>${extra.map(esc).join(', ')}</p>` : ''}
@@ -270,6 +271,18 @@ for (const [id, key] of [['fuels', 'fuel'], ['sort', 'sort']])
     syncControls();
     if (center && stations.length) render();
   });
+function setBudget(v, typing) {
+  prefs.budget = Math.min(999, Math.max(0, parseFloat(String(v).replace(',', '.')) || 0));
+  if (!typing) $('amount').value = prefs.budget ? String(prefs.budget).replace('.', ',') : '';
+  for (const b of $('budget').querySelectorAll('button')) b.setAttribute('aria-pressed', +b.dataset.v === prefs.budget);
+  store.set('prefs', prefs);
+  if (shown.length) drawList();
+}
+$('amount').addEventListener('input', e => setBudget(e.target.value, true));
+$('amount').addEventListener('focus', e => e.target.select());
+$('amount').addEventListener('change', e => setBudget(e.target.value));
+$('amount').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+$('budget').addEventListener('click', e => { if (e.target.dataset.v) setBudget(e.target.dataset.v); });
 $('radius').addEventListener('change', e => { prefs.radius = +e.target.value; syncControls(); load(); });
 $('locate').addEventListener('click', locate);
 $('here').addEventListener('click', () => { const c = map.getCenter(); goTo({ lat: c.lat, lon: c.lng, label: 'cette zone' }); });
@@ -278,6 +291,7 @@ $('list').addEventListener('click', e => { const b = e.target.closest('.st'); if
 
 /* ---------- Démarrage : derniers résultats tout de suite, puis position fraîche ---------- */
 syncControls();
+setBudget(prefs.budget);
 if (window.maplibregl) startMap(); else $('maplib').addEventListener('load', startMap);
 const last = store.get('last');
 if (last?.stations?.length && last.radius === prefs.radius && Date.now() - last.at < DAY) {

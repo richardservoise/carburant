@@ -41,6 +41,11 @@
       <select id="radius" aria-label="Rayon de recherche"><option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option><option value="50">50 km</option></select>
     </div>
   </header>
+  <div id="budget" role="group" aria-label="Calculateur de litres">
+    <label for="amount">Je mets</label>
+    <span class="amount"><input id="amount" type="text" inputmode="decimal" maxlength="6" autocomplete="off" enterkeyhint="done" placeholder="0">€</span>
+    <button data-v="20">20</button><button data-v="30">30</button><button data-v="50">50</button><button data-v="80">80</button>
+  </div>
   <p id="status" role="status"></p>
   <ol id="list"></ol>
   <button id="more" hidden>Afficher plus de stations</button>
